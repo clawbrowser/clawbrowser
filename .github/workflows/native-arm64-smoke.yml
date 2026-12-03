@@ -1,0 +1,50 @@
+name: Native ARM64 Docker smoke
+on:
+  push:
+    branches: [qa/native-arm64-runtime-1203]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build from the published ARM64 archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          archive=clawbrowser-linux-arm64.tar.gz
+          gh release download 1.0.11 --pattern "$archive" --dir "$RUNNER_TEMP"
+          echo "ff8dd8e4ec53449098b8cf8a9aa57e0bb94e731287287b5fe325e4df38902f28  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/dist"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/dist"
+          mapfile -t binaries < <(find "$RUNNER_TEMP/dist" -type f -name clawbrowser.real)
+          test "${#binaries[@]}" -eq 1
+          file "${binaries[0]}"
+          cp -a "$(dirname "${binaries[0]}")" clawbrowser-dist-arm64
+          docker build --platform linux/arm64 -t clawbrowser-arm-smoke .
+      - name: Check runtime libraries, start and observe the first browser target
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --entrypoint sh clawbrowser-arm-smoke -ec '
+            test "$(uname -m)" = aarch64
+            ldd "$CLAWBROWSER_BROWSER_BINARY" > /tmp/libraries
+            if grep "not found" /tmp/libraries; then exit 1; fi
+            "$CLAWBROWSER_BROWSER_BINARY" --version'
+          docker run -d --name smoke --network none clawbrowser-arm-smoke \
+            --remote-debugging-port=9222 --user-data-dir=/tmp/arm-smoke about:blank
+          trap 'docker logs --tail 25 smoke; docker rm -f smoke >/dev/null' EXIT
+          for attempt in {1..30}; do
+            if docker exec smoke bash -c 'exec 3<>/dev/tcp/127.0.0.1/9222; printf "GET /json/list HTTP/1.0\r\nHost: localhost\r\n\r\n" >&3; cat <&3' 2>/dev/null | grep -q '"type": "page"'; then
+              echo "ARM64 browser answered CDP with a page target"
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
