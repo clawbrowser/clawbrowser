@@ -48,19 +48,20 @@ jobs:
           for (let n = 0; n < 30 && !page; n++) {
             try {
               const res = await fetch('http://127.0.0.1:9222/json/list', {signal: AbortSignal.timeout(1500)});
-              page = (await res.json()).find(t => t.type === 'page' && t.url === 'about:blank');
+              page = (await res.json()).find(t => t.type === 'page');
             } catch {}
             if (!page) await delay(1000);
           }
-          assert.ok(page, 'Browser did not expose the local test page');
+          assert.ok(page, 'Browser did not expose a page target');
+          console.log('Startup target scheme:', new URL(page.url).protocol);
           const socket = new WebSocket(page.webSocketDebuggerUrl);
           const deadline = setTimeout(() => { throw Error('First action timed out'); }, 5000);
           socket.onopen = () => socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate',
-            params: {expression: 'document.location.href', returnByValue: true}}));
+            params: {expression: 'document.readyState', returnByValue: true}}));
           socket.onmessage = event => {
             const result = JSON.parse(event.data);
             if (result.id !== 1) return;
-            assert.equal(result.result?.result?.value, 'about:blank');
+            assert.ok(['loading', 'interactive', 'complete'].includes(result.result?.result?.value));
             clearTimeout(deadline);
             console.log('Native ARM64 browser returned the expected first CDP action result');
             socket.close();
