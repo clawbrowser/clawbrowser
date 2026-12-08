@@ -1,12 +1,13 @@
 #include <cstdint>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
 
+#include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/numerics/byte_conversions.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/task_environment.h"
 #include "base/uuid.h"
@@ -129,10 +130,9 @@ TEST(PersonalProxyUsageTest,
     std::string data;
     ASSERT_TRUE(base::ReadFileToString(p, &data));
     ASSERT_EQ(16u, data.size());
-    uint64_t words[2];
-    std::memcpy(words, data.data(), sizeof(words));
-    received += words[0];
-    sent += words[1];
+    const auto bytes = base::as_byte_span(data);
+    received += base::U64FromLittleEndian(bytes.first<8>());
+    sent += base::U64FromLittleEndian(bytes.last<8>());
   }
   EXPECT_EQ(peer_sent, received);
   EXPECT_EQ(peer_received, sent);
