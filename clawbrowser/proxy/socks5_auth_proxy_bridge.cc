@@ -14,10 +14,12 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/compiler_specific.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
+#include "clawbrowser/proxy/personal_proxy_usage.h"
 
 #if BUILDFLAG(IS_WIN)
 #include <winsock2.h>
@@ -62,7 +64,13 @@ constexpr int kSocketIoTimeoutSeconds = 30;
 constexpr int kRelayIdleTimeoutSeconds = 300;
 constexpr int kMaxActiveConnections = 128;
 
+// Each connection is handled on its own worker. Only the existing upstream
+// descriptor is observed; reads/writes on the local browser leg stay excluded.
+thread_local SocketFd metered_socket = kInvalidSocket;
+thread_local PersonalProxyUsage* upstream_usage = nullptr;
+
 struct BridgeConfig {
+  std::shared_ptr<PersonalProxyUsage> usage;
   std::string upstream_host;
   int upstream_port = 0;
   std::string username;
@@ -131,20 +139,28 @@ SocketByteCount SendSocket(SocketFd fd, const char* data, size_t length) {
 #if BUILDFLAG(IS_WIN)
   const size_t chunk =
       std::min(length, static_cast<size_t>(std::numeric_limits<int>::max()));
-  return send(fd, data, static_cast<int>(chunk), 0);
+  const auto result = send(fd, data, static_cast<int>(chunk), 0);
 #else
-  return send(fd, data, length, 0);
+  const auto result = send(fd, data, length, 0);
 #endif
+  if (result > 0 && upstream_usage && metered_socket == fd) {
+    upstream_usage->Record(0, result);
+  }
+  return result;
 }
 
 SocketByteCount RecvSocket(SocketFd fd, char* data, size_t length) {
 #if BUILDFLAG(IS_WIN)
   const size_t chunk =
       std::min(length, static_cast<size_t>(std::numeric_limits<int>::max()));
-  return recv(fd, data, static_cast<int>(chunk), 0);
+  const auto result = recv(fd, data, static_cast<int>(chunk), 0);
 #else
-  return recv(fd, data, length, 0);
+  const auto result = recv(fd, data, length, 0);
 #endif
+  if (result > 0 && upstream_usage && metered_socket == fd) {
+    upstream_usage->Record(result, 0);
+  }
+  return result;
 }
 
 int PollSockets(SocketPollFd* fds, size_t count, int timeout_ms) {
@@ -730,8 +746,14 @@ void HandleClient(BridgeConfig config,
 
   std::optional<ScopedSocket> upstream =
       ConnectTcp(config.upstream_host, config.upstream_port);
-  if (!upstream.has_value() ||
-      !AuthenticateAndConnectSocks5(upstream->get(), config, request->target)) {
+  if (!upstream.has_value()) {
+    SendHttpError(client_fd.get(), "502 Bad Gateway");
+    return;
+  }
+  const base::AutoReset<SocketFd> socket_scope(&metered_socket, upstream->get());
+  const base::AutoReset<PersonalProxyUsage*> usage_scope(&upstream_usage,
+                                                         config.usage.get());
+  if (!AuthenticateAndConnectSocks5(upstream->get(), config, request->target)) {
     SendHttpError(client_fd.get(), "502 Bad Gateway");
     return;
   }
@@ -879,6 +901,7 @@ Socks5AuthProxyBridge::Start(const RuntimeProxyConfig& proxy) {
   }
 
   BridgeConfig config;
+  config.usage = PersonalProxyUsage::OpenForLaunch();
   config.upstream_host = *proxy.host;
   config.upstream_port = *proxy.port;
   config.username = *proxy.username;

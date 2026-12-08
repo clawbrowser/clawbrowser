@@ -1,6 +1,6 @@
 #include "clawbrowser/verify/verify_page.h"
 
-#include <iterator>
+#include <array>
 
 #include "base/command_line.h"
 #include "base/files/file_path.h"
@@ -574,7 +574,7 @@ std::optional<base::DictValue> ClientProxyGeoVerificationResult(
 
 void VerifyPageUI::VerifyClientProxyGeo(ClientProxyGeo expected,
                                        size_t provider) {
-  static constexpr const char* kProviders[] = {
+  static constexpr std::array kProviders = {
       "https://ipinfo.io/json", "https://ipapi.co/json/"};
   auto fail = [this]() {
     base::DictValue result;
@@ -587,7 +587,7 @@ void VerifyPageUI::VerifyClientProxyGeo(ClientProxyGeo expected,
   };
   auto* partition = web_ui()->GetWebContents()->GetBrowserContext()
                         ->GetDefaultStoragePartition();
-  if (provider >= std::size(kProviders) || !partition) {
+  if (provider >= kProviders.size() || !partition) {
     fail();
     return;
   }

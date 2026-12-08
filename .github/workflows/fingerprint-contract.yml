@@ -37,7 +37,8 @@ jobs:
           fi
 
   raster-portability-windows:
-    runs-on: windows-latest
+    # LLVM 20 on this image is compatible with the Visual Studio 2022 STL.
+    runs-on: windows-2022
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
