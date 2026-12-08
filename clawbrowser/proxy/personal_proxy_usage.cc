@@ -59,6 +59,8 @@ PersonalProxyUsage::PersonalProxyUsage(base::FilePath directory)
       prefix_(base::Uuid::GenerateRandomV4().AsLowercaseString() + "." +
               base::NumberToString(base::GetCurrentProcId()) + ".") {}
 
+PersonalProxyUsage::~PersonalProxyUsage() = default;
+
 base::MemoryMappedFile* PersonalProxyUsage::Bucket(int64_t day) {
   auto found = buckets_.find(day);
   if (found != buckets_.end()) {

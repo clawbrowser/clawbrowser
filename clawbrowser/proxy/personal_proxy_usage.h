@@ -17,6 +17,7 @@ namespace clawbrowser {
 class PersonalProxyUsage {
  public:
   static std::shared_ptr<PersonalProxyUsage> OpenForLaunch();
+  ~PersonalProxyUsage();
   void Record(uint64_t received, uint64_t sent);
 
  private:
